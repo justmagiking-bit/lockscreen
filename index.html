@@ -92,6 +92,7 @@ async function request(name,url,opts={}){
  catch(e){throw Error(e.name==='TimeoutError'?`${name} timed out.`:`Could not reach ${name}. Check your connection or CORS.`)}
  if(r.status===429)throw Error(`${name} rate limit reached. Wait, then retry.`);
  if(r.status===401||r.status===403)throw Error(`${name} rejected the request (${r.status}). Check the API key.`);
+ if(!r.ok&&name==='Your server')throw Error((await r.json().catch(()=>({}))).error||'Your server returned '+r.status);
  if(!r.ok)throw Error(`${name} error ${r.status}: ${(await r.text()).slice(0,150)}`);
  try{return await r.json()}catch{throw Error(`${name} returned invalid JSON.`)}
 }
@@ -132,6 +133,10 @@ async function pageText(){
 async function ask(prompt){
  const p=cfg.provider,key=cfg.keys[p],model=cfg.models[p]||MODELS[p];
  const post=(name,url,headers,body)=>request(name,url,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
+ if(p==='gemini'&&cfg.server){
+  const d=await post('Your server',cfg.server.replace(/\/+$/,'')+'/ask',{'X-Key':cfg.serverKey},{model,prompt});
+  return d.text||'';
+ }
  if(p==='gemini'){
   const d=await post('Gemini',`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,{},{contents:[{parts:[{text:prompt}]}]});
   return d.candidates?.[0]?.content?.parts?.filter(x=>!x.thought).map(x=>x.text||'').join('')||'';
@@ -148,7 +153,7 @@ const matches=(text,word,mode)=>units(text,mode).map(u=>[...letters(u)][0]).join
 async function generate(word){
  word=typeof word==='string'?word:'';
  if(busy)return;
- if(!cfg.keys[cfg.provider])return status('Add an API key.',true);
+ if(!cfg.keys[cfg.provider]&&!(cfg.server&&cfg.provider==='gemini'))return status('Add an API key.',true);
  busy=true;$('go').disabled=true;status('⏳ Reading the page…');
  try{
   if(!word&&cfg.server){
