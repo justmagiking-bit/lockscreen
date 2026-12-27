@@ -43,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, code, data):
         body = json.dumps(data).encode()
         self.send_response(code)
-        self.send_header("Access-Control-Allow-Origin", APP)
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "X-Key")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", "application/json")
