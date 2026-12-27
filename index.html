@@ -57,6 +57,7 @@ small{display:block;margin-top:12px;color:#8e8e93;line-height:1.4}
 <label for="key">API key</label><input id="key" type="password" autocomplete="off">
 <div class="pair"><button id="eye">Show key</button><button id="wipe">Clear key</button></div>
 <label for="url">Target URL</label><input id="url" type="url" placeholder="https://">
+<label for="proxy">Your own proxy (optional)</label><input id="proxy" type="url" placeholder="https://name.workers.dev/?url=">
 <label for="keyword">Secret keyword (optional)</label><input id="keyword">
 <label for="theme">Theme or length (optional)</label><input id="theme">
 <label for="mode">Acrostic type</label><select id="mode"><option value="word">First letter of each word</option><option value="line">First letter of each line</option></select>
@@ -64,7 +65,7 @@ small{display:block;margin-top:12px;color:#8e8e93;line-height:1.4}
 <button id="go" class="main">Fetch &amp; generate</button>
 <button id="close">Close</button>
 <p id="status" role="status"></p>
-<small>Your API key is stored unencrypted and readable on this device. If a provider blocks browser requests, you’ll need a backend proxy. The target URL is sent through AllOrigins, so don’t use private links.</small>
+<small>Your API key is stored unencrypted and readable on this device. If a provider blocks browser requests, you’ll need a backend proxy. Unless you set your own proxy, the target URL is sent through AllOrigins, so don’t use private links.</small>
 </dialog>
 <script>
 const $=id=>document.getElementById(id);
@@ -73,7 +74,7 @@ const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const MODELS={gemini:'gemini-flash-latest',claude:'claude-haiku-5-5'};
-const cfg=Object.assign({provider:'gemini',keys:{},models:{},url:'',keyword:'',theme:'',mode:'word'},load('cfg',{}));
+const cfg=Object.assign({provider:'gemini',keys:{},models:{},url:'',proxy:'',keyword:'',theme:'',mode:'word'},load('cfg',{}));
 if(!MODELS[cfg.provider])cfg.provider='gemini';
 let latest=load('latest',null),shown=cfg.provider,busy=false;
 
@@ -91,8 +92,26 @@ async function request(name,url,opts={}){
 /* ProxyFetch */
 async function pageText(){
  if(!/^https?:\/\//i.test(cfg.url))throw Error('Enter a full target URL.');
- const d=await request('AllOrigins','https://api.allorigins.win/get?url='+encodeURIComponent(cfg.url));
- if(d.status?.http_code>=400)throw Error(`The target page returned ${d.status.http_code}.`);
+ const enc=encodeURIComponent(cfg.url);
+ const raw=async(name,url)=>{
+  const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(!r.ok)throw Error(`${name} returned ${r.status}`);
+  return r.text();
+ };
+ const routes=cfg.proxy?[['Your proxy',()=>raw('Your proxy',cfg.proxy+enc)]]:[
+  ['AllOrigins',async()=>{
+   const d=JSON.parse(await raw('AllOrigins','https://api.allorigins.win/get?url='+enc));
+   if(d.status?.http_code>=400)throw Error(`target page returned ${d.status.http_code}`);
+   return d.contents;
+  }],
+  ['Direct fetch',()=>raw('Direct fetch',cfg.url)]];
+ let html,fails=[];
+ for(const [name,get] of routes){
+  try{html=await get();if(html)break;fails.push(name+': empty response')}
+  catch(e){fails.push(name+': '+e.message)}
+ }
+ if(!html)throw Error('Could not read the page.\n'+fails.join('\n'));
+ const d={contents:html};
  const doc=new DOMParser().parseFromString(d.contents||'','text/html');
  doc.querySelectorAll('script,style,noscript,template,svg').forEach(n=>n.remove());
  doc.querySelectorAll('br,p,div,li,h1,h2,h3,td').forEach(n=>n.after(' '));
@@ -167,11 +186,11 @@ function reveal(){
 }
 const fill=()=>{$('model').value=cfg.models[shown]||MODELS[shown];$('key').value=cfg.keys[shown]||''};
 const keep=()=>{cfg.models[shown]=$('model').value.trim();cfg.keys[shown]=$('key').value.trim()};
-function save(){keep();cfg.provider=shown;for(const f of ['url','keyword','theme','mode'])cfg[f]=$(f).value.trim();store('cfg',cfg)}
+function save(){keep();cfg.provider=shown;for(const f of ['url','proxy','keyword','theme','mode'])cfg[f]=$(f).value.trim();store('cfg',cfg)}
 function openSettings(){
  if($('set').open)return;
  $('black').hidden=true;shown=$('provider').value=cfg.provider;fill();
- for(const f of ['url','keyword','theme','mode'])$(f).value=cfg[f];
+ for(const f of ['url','proxy','keyword','theme','mode'])$(f).value=cfg[f];
  $('key').type='password';$('eye').textContent='Show key';if(!$('status').textContent)report();$('set').showModal();
 }
 $('provider').onchange=e=>{keep();shown=e.target.value;fill()};
@@ -184,8 +203,12 @@ $('torch').onclick=()=>$('torch').classList.toggle('on');
 
 /* Gestures */
 let taps=[],hold,held=false,start=null;
-const count=(id,n)=>{const now=Date.now();taps=taps.filter(t=>t.id===id&&now-t.at<600);taps.push({id,at:now});if(taps.length<n)return false;taps=[];return true};
-$('time').onpointerup=()=>{if(count('time',3))openSettings()};
+const count=(id,n)=>{const now=Date.now();const last=taps[taps.length-1];if(!last||last.id!==id||now-last.at>800)taps=[];taps.push({id,at:now});if(taps.length<n)return false;taps=[];return true};
+let press;
+$('time').onpointerdown=()=>{press=setTimeout(openSettings,1200)};
+for(const ev of ['pointerup','pointerleave','pointercancel'])$('time').addEventListener(ev,()=>clearTimeout(press));
+$('time').addEventListener('pointerup',()=>{if(count('time',3))openSettings()});
+if(location.hash==='#settings')setTimeout(openSettings);
 $('date').onpointerup=()=>{if(count('date',2))generate()};
 $('cam').onpointerdown=()=>{held=false;hold=setTimeout(()=>{held=true;reveal()},1500)};
 for(const ev of ['pointerup','pointerleave','pointercancel'])$('cam').addEventListener(ev,()=>clearTimeout(hold));
